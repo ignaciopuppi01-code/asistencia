@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Marcar asistencia</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 16px;
+      font-family: -apple-system, Arial, Helvetica, sans-serif; background: #f2f4f3; color: #1d2b25;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .card {
+      background: #fff; border-radius: 18px; box-shadow: 0 4px 20px rgba(0,0,0,.08);
+      padding: 28px 22px; width: 100%; max-width: 420px; text-align: center;
+      border-top: 10px solid #9aa5a0;
+    }
+    .card.ok { border-top-color: #2e8b57; }
+    .card.error { border-top-color: #c0392b; }
+    #icono { font-size: 64px; line-height: 1; }
+    h1 { font-size: 26px; margin: 12px 0 6px; }
+    #hora { font-size: 52px; font-weight: bold; margin: 6px 0; }
+    #detalle { font-size: 18px; margin: 6px 0; white-space: pre-line; }
+    #aviso { background: #fff2cc; border-radius: 10px; padding: 10px; font-weight: bold; margin-top: 12px; }
+    input {
+      width: 100%; font-size: 26px; padding: 12px; margin: 10px 0;
+      border: 2px solid #ccd3cf; border-radius: 10px; text-align: center;
+    }
+    button {
+      width: 100%; font-size: 22px; padding: 18px; border: 0; border-radius: 12px;
+      background: #2e8b57; color: #fff; font-weight: bold; margin-top: 8px;
+    }
+    button:disabled { opacity: .5; }
+    .oculto { display: none; }
+    #error-form { color: #c0392b; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div id="icono">⏳</div>
+    <h1 id="titulo">Cargando…</h1>
+    <div id="hora"></div>
+    <div id="detalle"></div>
+    <div id="aviso" class="oculto"></div>
+
+    <button id="btn-marcar" class="oculto" type="button">Marcar</button>
+
+    <form id="registro" class="oculto">
+      <p>Es la primera vez que marcás desde este celular.<br><b>Ingresá tu número de legajo:</b></p>
+      <div id="error-form"></div>
+      <input id="legajo" inputmode="numeric" autocomplete="off" required>
+      <button id="btn-registro" type="submit">Registrar y marcar</button>
+      <p style="font-size:13px;color:#777">Este celular va a quedar asociado a tu legajo.<br>
+        Solo vas a poder marcar desde él.</p>
+    </form>
+  </div>
+
+  <script>
+    // URL de la app web de Apps Script (termina en /exec)
+    var API = 'https://script.google.com/macros/s/AKfycbwtb-CBnwwRim8bUBXNr3rQ3fgEr2Z1pWpj0X973poQPEIECzAMAPH1U0y_RDVu2tn2UA/exec';
+    var CLAVE_LOCAL = 'asistencia_celular_id';
+
+    var TOKEN = (new URLSearchParams(location.search).get('t') || '').replace(/[^0-9a-f]/g, '');
+    var DISP = null, UBIC = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    function mostrar(clase, icono, titulo, hora, detalle, aviso) {
+      $('card').className = 'card ' + (clase || '');
+      $('icono').textContent = icono;
+      $('titulo').textContent = titulo;
+      $('hora').textContent = hora || '';
+      $('detalle').textContent = detalle || '';
+      $('aviso').textContent = aviso || '';
+      $('aviso').className = aviso ? '' : 'oculto';
+    }
+
+    function idDispositivo() {
+      try {
+        var id = localStorage.getItem(CLAVE_LOCAL);
+        if (!id) {
+          id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+            : (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+          localStorage.setItem(CLAVE_LOCAL, id);
+        }
+        return localStorage.getItem(CLAVE_LOCAL) === id ? id : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function obtenerUbicacion(listo) {
+      if (!navigator.geolocation) return listo(null);
+      var terminado = false;
+      var fin = function (u) { if (!terminado) { terminado = true; listo(u); } };
+      setTimeout(function () { fin(null); }, 12000);
+      navigator.geolocation.getCurrentPosition(
+        function (p) { fin({ lat: p.coords.latitude, lng: p.coords.longitude, prec: p.coords.accuracy }); },
+        function () { fin(null); },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      );
+    }
+
+    function llamar(params) {
+      params.t = TOKEN;
+      params.d = DISP;
+      if (UBIC) { params.lat = UBIC.lat; params.lng = UBIC.lng; params.prec = UBIC.prec; }
+      return fetch(API + '?' + new URLSearchParams(params).toString())
+        .then(function (r) { return r.json(); })
+        .then(resultado)
+        .catch(errorServidor);
+    }
+
+    function resultado(r) {
+      $('btn-marcar').className = 'oculto';
+      if (r.ok) {
+        $('registro').className = 'oculto';
+        mostrar('ok', '✅', r.tipo + ' registrada', r.hora, r.nombre, r.aviso);
+        return;
+      }
+      if (r.registrar) {
+        mostrar('', '👋', 'Bienvenido/a', '', '');
+        $('registro').className = '';
+        $('error-form').textContent = r.msg || '';
+        $('btn-registro').disabled = false;
+        $('legajo').focus();
+        return;
+      }
+      $('registro').className = 'oculto';
+      mostrar('error', '❌', 'No se pudo marcar', '', r.msg);
+    }
+
+    function errorServidor() {
+      $('registro').className = 'oculto';
+      $('btn-marcar').className = 'oculto';
+      mostrar('error', '❌', 'Error de conexión', '', 'Revisá que tengas internet y volvé a escanear el QR.');
+    }
+
+    $('btn-marcar').addEventListener('click', function () {
+      $('btn-marcar').disabled = true;
+      mostrar('', '⏳', 'Registrando…', '', 'Verificando ubicación');
+      obtenerUbicacion(function (u) {
+        UBIC = u;
+        mostrar('', '⏳', 'Registrando…', '', '');
+        llamar({ api: 'marcar' });
+      });
+    });
+
+    $('registro').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var leg = $('legajo').value.trim();
+      if (!leg) return;
+      $('btn-registro').disabled = true;
+      $('error-form').textContent = '';
+      mostrar('', '⏳', 'Registrando…', '', '');
+      llamar({ api: 'registrar', legajo: leg });
+    });
+
+    (function iniciar() {
+      if (!TOKEN) {
+        mostrar('', '📷', 'Escaneá el QR', '', 'Para marcar, escaneá el código que aparece en la pantalla de la entrada.');
+        return;
+      }
+      DISP = idDispositivo();
+      if (!DISP) {
+        mostrar('error', '❌', 'Navegador no compatible', '',
+          'Este navegador no permite guardar datos. Abrí el QR con Chrome o Safari, sin modo incógnito.');
+        return;
+      }
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+      mostrar('', '🕒', 'Marcar asistencia', '', 'Tocá el botón para registrar tu entrada o salida.');
+      $('btn-marcar').className = '';
+    })();
+  </script>
+</body>
+</html>
