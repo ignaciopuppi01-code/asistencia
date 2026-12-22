@@ -115,16 +115,26 @@
 
     function paginaVieja() { return Date.now() - CARGA > VIGENCIA_PAGINA; }
 
-    function llamar(params) {
+    function llamar(params, intento) {
+      intento = intento || 1;
       if (paginaVieja()) { codigoVencido(); return; }
       try { localStorage.setItem(CLAVE_TOKEN, TOKEN); } catch (e) {}
       params.t = TOKEN;
       params.d = DISP;
       if (UBIC) { params.lat = UBIC.lat; params.lng = UBIC.lng; params.prec = UBIC.prec; }
+      var reintentar = function () {
+        if (intento >= 3) return false;
+        mostrar('', '⏳', 'Registrando…', '', 'Hay mucha gente marcando. Reintentando…');
+        setTimeout(function () { llamar(params, intento + 1); }, 1500 + Math.random() * 2500);
+        return true;
+      };
       return fetch(API + '?' + new URLSearchParams(params).toString())
         .then(function (r) { return r.json(); })
-        .then(resultado)
-        .catch(errorServidor);
+        .then(function (r) {
+          if (r.reintentar && reintentar()) return;
+          resultado(r);
+        })
+        .catch(function () { if (!reintentar()) errorServidor(); });
     }
 
     function resultado(r) {
