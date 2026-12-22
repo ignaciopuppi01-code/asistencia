@@ -61,6 +61,9 @@
     // URL de la app web de Apps Script (termina en /exec)
     var API = 'https://script.google.com/macros/s/AKfycbwtb-CBnwwRim8bUBXNr3rQ3fgEr2Z1pWpj0X973poQPEIECzAMAPH1U0y_RDVu2tn2UA/exec';
     var CLAVE_LOCAL = 'asistencia_celular_id';
+    var CLAVE_TOKEN = 'asistencia_ultimo_qr';
+    var CARGA = Date.now();
+    var VIGENCIA_PAGINA = 75000; // después de esto el código del QR ya no sirve
 
     var TOKEN = (new URLSearchParams(location.search).get('t') || '').replace(/[^0-9a-f]/g, '');
     var DISP = null, UBIC = null;
@@ -103,7 +106,18 @@
       );
     }
 
+    function codigoVencido() {
+      $('btn-marcar').className = 'oculto';
+      $('registro').className = 'oculto';
+      mostrar('error', '⌛', 'Este código ya venció', '',
+        'Volvé a escanear el QR que aparece en la pantalla de la entrada.');
+    }
+
+    function paginaVieja() { return Date.now() - CARGA > VIGENCIA_PAGINA; }
+
     function llamar(params) {
+      if (paginaVieja()) { codigoVencido(); return; }
+      try { localStorage.setItem(CLAVE_TOKEN, TOKEN); } catch (e) {}
       params.t = TOKEN;
       params.d = DISP;
       if (UBIC) { params.lat = UBIC.lat; params.lng = UBIC.lng; params.prec = UBIC.prec; }
@@ -139,6 +153,7 @@
     }
 
     $('btn-marcar').addEventListener('click', function () {
+      if (paginaVieja()) { codigoVencido(); return; }
       $('btn-marcar').disabled = true;
       mostrar('', '⏳', 'Registrando…', '', 'Verificando ubicación');
       obtenerUbicacion(function (u) {
@@ -158,6 +173,12 @@
       llamar({ api: 'registrar', legajo: leg });
     });
 
+    // Safari puede volver a mostrar una pestaña vieja al reabrirse
+    window.addEventListener('pageshow', function (ev) { if (ev.persisted && paginaVieja()) codigoVencido(); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && paginaVieja() && $('btn-marcar').className !== 'oculto') codigoVencido();
+    });
+
     (function iniciar() {
       if (!TOKEN) {
         mostrar('', '📷', 'Escaneá el QR', '', 'Para marcar, escaneá el código que aparece en la pantalla de la entrada.');
@@ -170,6 +191,9 @@
         return;
       }
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+      var usado = null;
+      try { usado = localStorage.getItem(CLAVE_TOKEN); } catch (e) {}
+      if (usado === TOKEN) { codigoVencido(); return; }
       mostrar('', '🕒', 'Marcar asistencia', '', 'Tocá el botón para registrar tu entrada o salida.');
       $('btn-marcar').className = '';
     })();
